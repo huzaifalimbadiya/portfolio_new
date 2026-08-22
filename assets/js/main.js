@@ -1,13 +1,46 @@
+/* Shared error reporting */
+const logError = (context, error) => {
+  console.error(`[portfolio] ${context}:`, error);
+};
+
+window.addEventListener('error', event => {
+  logError('uncaught error', event.error || event.message);
+});
+
+window.addEventListener('unhandledrejection', event => {
+  logError('unhandled promise rejection', event.reason);
+});
+
+/* Storage: unavailable in private mode or when cookies are blocked */
+const readStoredValue = key => {
+  try {
+    return localStorage.getItem(key);
+  } catch (error) {
+    logError(`reading "${key}" from localStorage`, error);
+    return null;
+  }
+};
+
+const writeStoredValue = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (error) {
+    logError(`writing "${key}" to localStorage`, error);
+    return false;
+  }
+};
+
 /* Theme */
 (function () {
-  const root = document.documentElement;
-  const saved = localStorage.getItem('theme');
+  const saved = readStoredValue('theme');
   if (saved === 'light') document.body.setAttribute('data-theme', 'light');
   const btn = document.getElementById('themeToggle');
   btn?.addEventListener('click', () => {
     const isLight = document.body.getAttribute('data-theme') === 'light';
-    document.body.setAttribute('data-theme', isLight ? 'dark' : 'light');
-    localStorage.setItem('theme', isLight ? 'dark' : 'light');
+    const next = isLight ? 'dark' : 'light';
+    document.body.setAttribute('data-theme', next);
+    writeStoredValue('theme', next);
   });
 })();
 
@@ -31,7 +64,14 @@
   };
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
-  toTop?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  toTop?.addEventListener('click', () => {
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      logError('smooth scroll to top', error);
+      window.scrollTo(0, 0);
+    }
+  });
 })();
 
 /* Year */
@@ -49,6 +89,7 @@
     'I build fast, modern web apps',
     'AI-powered tools & dashboards'
   ];
+  if (!phrases.length) return;
   let i = 0;
   let j = 0;
   let deleting = false;
@@ -79,15 +120,27 @@
 
 /* In-view animations */
 (function () {
-  const observer = new IntersectionObserver(
-    entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) entry.target.classList.add('in-view');
-      });
-    },
-    { threshold: 0.14 }
-  );
-  document.querySelectorAll('.project, .section .card').forEach(el => observer.observe(el));
+  const animated = document.querySelectorAll('.project, .section .card');
+  const revealAll = () => animated.forEach(el => el.classList.add('in-view'));
+  if (!('IntersectionObserver' in window)) {
+    logError('in-view animations', new Error('IntersectionObserver is unsupported'));
+    revealAll();
+    return;
+  }
+  try {
+    const observer = new IntersectionObserver(
+      entries => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) entry.target.classList.add('in-view');
+        });
+      },
+      { threshold: 0.14 }
+    );
+    animated.forEach(el => observer.observe(el));
+  } catch (error) {
+    logError('observing in-view animations', error);
+    revealAll();
+  }
 })();
 
 /* Smooth anchor scrolling */
@@ -98,7 +151,12 @@
       const target = id ? document.getElementById(id) : null;
       if (target) {
         e.preventDefault();
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        try {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } catch (error) {
+          logError(`scrolling to "#${id}"`, error);
+          target.scrollIntoView();
+        }
         document.querySelector('.nav-links')?.classList.remove('open');
       }
     });
@@ -131,29 +189,50 @@
   const form = document.getElementById('contactForm');
   const status = document.getElementById('formStatus');
   if (!form) return;
+
+  const setStatus = text => {
+    if (status) status.textContent = text;
+    else logError('contact form status', new Error(`#formStatus is missing: "${text}"`));
+  };
+
+  const readField = id => {
+    const field = /** @type {HTMLInputElement | HTMLTextAreaElement | null} */(document.getElementById(id));
+    return field ? field.value.trim() : null;
+  };
+
   form.addEventListener('submit', e => {
     e.preventDefault();
-    const name = /** @type {HTMLInputElement} */(document.getElementById('name')).value.trim();
-    const email = /** @type {HTMLInputElement} */(document.getElementById('email')).value.trim();
-    const subjectInput = /** @type {HTMLInputElement} */(document.getElementById('subject'));
-    const subject = subjectInput ? subjectInput.value.trim() : '';
-    const phoneInput = /** @type {HTMLInputElement} */(document.getElementById('phone'));
-    const phone = phoneInput ? phoneInput.value.trim() : '';
-    const message = /** @type {HTMLTextAreaElement} */(document.getElementById('message')).value.trim();
-    if (!name || !email || !message) {
-      status.textContent = 'Please fill in all fields.';
-      return;
+    try {
+      const name = readField('name');
+      const email = readField('email');
+      const message = readField('message');
+      if (name === null || email === null || message === null) {
+        throw new Error('contact form is missing one of the #name, #email or #message fields');
+      }
+      const subject = readField('subject') || '';
+      const phone = readField('phone') || '';
+      if (!name || !email || !message) {
+        setStatus('Please fill in all fields.');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setStatus('Please enter a valid email address.');
+        return;
+      }
+      const finalSubject = subject || ('Portfolio Contact from ' + name);
+      const bodyLines = [
+        `From: ${name} (${email})`,
+        phone ? `Phone: ${phone}` : '',
+        '',
+        message
+      ].filter(Boolean).join('\n');
+      const mailto = `mailto:limbadiyahuzef1@gmail.com?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(bodyLines)}`;
+      setStatus('Opening your email app...');
+      window.location.href = mailto;
+      setTimeout(() => setStatus('If your email app did not open, please copy and email manually.'), 1200);
+    } catch (error) {
+      logError('submitting the contact form', error);
+      setStatus('Something went wrong. Please email limbadiyahuzef1@gmail.com directly.');
     }
-    const finalSubject = subject || ('Portfolio Contact from ' + name);
-    const bodyLines = [
-      `From: ${name} (${email})`,
-      phone ? `Phone: ${phone}` : '',
-      '',
-      message
-    ].filter(Boolean).join('\n');
-    const mailto = `mailto:limbadiyahuzef1@gmail.com?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(bodyLines)}`;
-    status.textContent = 'Opening your email app...';
-    window.location.href = mailto;
-    setTimeout(() => (status.textContent = 'If your email app did not open, please copy and email manually.'), 1200);
   });
 })();

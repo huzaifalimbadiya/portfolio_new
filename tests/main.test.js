@@ -125,10 +125,8 @@ describe('portfolio interactions', () => {
     );
     expect(document.getElementById('typewriterText').textContent).toBe('F');
 
-    vi.advanceTimersByTime(4000);
-    expect(document.getElementById('typewriterText').textContent.length).toBeLessThan(
-      'Full Stack Python & Django Developer'.length
-    );
+    vi.advanceTimersByTime(4500);
+    expect(document.getElementById('typewriterText').textContent).toMatch(/^I /);
   });
 
   it('observes cards and marks intersecting content as visible', async () => {
@@ -183,8 +181,9 @@ describe('portfolio interactions', () => {
     expect(document.getElementById('frontendProject').style.display).toBe('');
   });
 
-  it('shows validation feedback for an incomplete contact form', async () => {
+  it('shows validation feedback when native validation is bypassed', async () => {
     await loadMain();
+    document.getElementById('contactForm').noValidate = true;
 
     document.getElementById('contactForm').dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true })
@@ -230,5 +229,11 @@ describe('portfolio interactions', () => {
     expect(document.getElementById('formStatus').textContent).toBe(
       'Opening your email app...'
     );
+  });
+
+  it('initializes safely when optional page controls are absent', async () => {
+    document.body.innerHTML = '<main></main>';
+
+    await expect(loadMain()).resolves.toBeUndefined();
   });
 });
